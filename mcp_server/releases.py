@@ -4,7 +4,6 @@ Checkpoints are too large to track in git, so published versions ship as
 release assets. A release is expected to carry, per checkpoint:
 
     <name>.mlmodel           the Kraken recognition model
-    <name>.metrics.json      its evaluation figures (optional but recommended)
 
 and, optionally, a ``SHA256SUMS`` asset listing ``<digest>  <filename>`` lines.
 When that asset is present every download is verified against it.
@@ -37,7 +36,6 @@ from .config import (
 
 GITHUB_API = "https://api.github.com"
 MODEL_SUFFIX = ".mlmodel"
-METRICS_SUFFIX = ".metrics.json"
 CHECKSUM_ASSET = "SHA256SUMS"
 
 #: Refuse absurd downloads rather than filling the disk.
@@ -65,6 +63,10 @@ class Asset:
     name: str
     size_bytes: int
     download_url: str
+    #: The API endpoint for this asset. A private repository will not serve the
+    #: browser URL to a token -- it answers with the sign-in page instead -- so
+    #: the asset has to be pulled from the API with an octet-stream Accept.
+    api_url: str = ""
 
     @property
     def is_model(self) -> bool:
@@ -200,6 +202,7 @@ def _parse_release(payload: dict[str, Any]) -> Release:
             name=item.get("name", ""),
             size_bytes=int(item.get("size", 0)),
             download_url=item.get("browser_download_url", ""),
+            api_url=item.get("url", ""),
         )
         for item in payload.get("assets", [])
         if item.get("name") and item.get("browser_download_url")
@@ -263,9 +266,13 @@ async def _fetch(client: httpx.AsyncClient, asset: Asset, destination: Path) -> 
     partial = destination.with_suffix(destination.suffix + ".part")
     written = 0
     try:
-        async with client.stream(
-            "GET", asset.download_url, headers=_headers()
-        ) as response:
+        # Prefer the API endpoint: it works for private and public releases
+        # alike, while the browser URL only works when the repository is public.
+        url = asset.api_url or asset.download_url
+        headers = _headers()
+        if asset.api_url:
+            headers["Accept"] = "application/octet-stream"
+        async with client.stream("GET", url, headers=headers) as response:
             response.raise_for_status()
             with partial.open("wb") as handle:
                 async for chunk in response.aiter_bytes(chunk_size=1 << 20):
@@ -305,7 +312,7 @@ async def download_model(
     repo: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Download one checkpoint (and its metrics) from a release into the cache.
+    """Download one checkpoint from a release into the local cache.
 
     Returns the cached paths plus whether a checksum was available and matched.
     A cached copy is reused unless ``force`` is set.
@@ -326,35 +333,22 @@ async def download_model(
     target_dir = cache_dir() / release.tag
     target_dir.mkdir(parents=True, exist_ok=True)
     model_path = target_dir / model_asset.name
-    metrics_asset = release.asset_named(f"{wanted}{METRICS_SUFFIX}")
-    metrics_path = target_dir / metrics_asset.name if metrics_asset else None
     checksum_asset = release.asset_named(CHECKSUM_ASSET)
     sums_path = target_dir / CHECKSUM_ASSET if checksum_asset is not None else None
 
     reused = model_path.is_file() and not force
     verified: bool | None = None
 
-    missing_metrics = (
-        metrics_asset is not None
-        and metrics_path is not None
-        and not metrics_path.is_file()
-    )
     missing_checksums = (
         checksum_asset is not None and sums_path is not None and not sums_path.is_file()
     )
-    if not reused or missing_metrics or missing_checksums:
+    if not reused or missing_checksums:
         try:
             async with httpx.AsyncClient(
                 timeout=_DOWNLOAD_TIMEOUT, follow_redirects=True
             ) as client:
                 if not reused:
                     await _fetch(client, model_asset, model_path)
-                if (
-                    metrics_asset is not None
-                    and metrics_path is not None
-                    and (not reused or missing_metrics)
-                ):
-                    await _fetch(client, metrics_asset, metrics_path)
                 if (
                     checksum_asset is not None
                     and sums_path is not None
@@ -386,21 +380,10 @@ async def download_model(
                 "The file was discarded."
             )
 
-    metrics: dict[str, Any] | None = None
-    if metrics_path is not None and metrics_path.is_file():
-        try:
-            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            metrics = None
-
     return {
         "model": wanted,
         "tag": release.tag,
         "model_path": str(model_path),
-        "metrics_path": str(metrics_path)
-        if metrics_path and metrics_path.is_file()
-        else None,
-        "metrics": metrics,
         "size_bytes": model_path.stat().st_size if model_path.is_file() else 0,
         "reused_cache": reused,
         "checksum_verified": verified,
@@ -420,16 +403,12 @@ def cached_models() -> list[dict[str, Any]]:
             continue
         for model_path in sorted(tag_dir.glob(f"*{MODEL_SUFFIX}")):
             name = model_path.name[: -len(MODEL_SUFFIX)]
-            metrics_path = tag_dir / f"{name}{METRICS_SUFFIX}"
             found.append(
                 {
                     "name": name,
                     "tag": tag_dir.name,
                     "path": str(model_path),
                     "size_bytes": model_path.stat().st_size,
-                    "metrics_path": str(metrics_path)
-                    if metrics_path.is_file()
-                    else None,
                 }
             )
     return found

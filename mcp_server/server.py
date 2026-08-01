@@ -88,8 +88,9 @@ def _model_markdown(entry: ModelEntry, *, is_default: bool) -> list[str]:
         lines.append(
             "- Transfer-learning base model, not fine-tuned for Ugaritological text."
         )
+    lines.append(f"- {entry.size_bytes / 1024**2:.1f} MB")
     lines.append("")
-
+    return lines
 
 
 # --------------------------------------------------------------------------- #
@@ -100,9 +101,9 @@ def _model_markdown(entry: ModelEntry, *, is_default: bool) -> list[str]:
 class ListModelsInput(_Base):
     """Input model for checkpoint inventory."""
 
-    evaluated_only: bool = Field(
-        default=False,
-        description="Return only checkpoints that have a published evaluation report.",
+    include_base_models: bool = Field(
+        default=True,
+        description="Include transfer-learning bases, which are not fine-tuned readers.",
     )
     response_format: ResponseFormat = Field(
         default=ResponseFormat.MARKDOWN,
@@ -128,7 +129,7 @@ async def ugaritic_list_models(params: ListModelsInput) -> str:
 
     Args:
         params (ListModelsInput): Validated parameters containing:
-            - evaluated_only (bool): Skip checkpoints with no evaluation report.
+            - include_base_models (bool): Include transfer-learning bases.
             - response_format (ResponseFormat): 'markdown' or 'json'.
 
     Returns:
@@ -143,7 +144,6 @@ async def ugaritic_list_models(params: ListModelsInput) -> str:
                     "size_bytes": int,
                     "checkpoint_number": int | null,
                     "is_base_model": bool,
-                    "evaluated": bool
                 }
             ]
         }
@@ -158,11 +158,11 @@ async def ugaritic_list_models(params: ListModelsInput) -> str:
         if not entries:
             return _error("No .mlmodel checkpoints found. Train a model first.")
         default = resolve_model(None)
-        if params.evaluated_only:
-            entries = [entry for entry in entries if entry.evaluated]
+        if not params.include_base_models:
+            entries = [entry for entry in entries if not entry.is_base_model]
             if not entries:
                 return _error(
-                    "No evaluated checkpoints. Re-run with evaluated_only=false."
+                    "No checkpoints. Fetch one with ugaritic_download_model."
                 )
 
         payload = {
@@ -220,7 +220,7 @@ async def ugaritic_list_releases(params: ListReleasesInput) -> str:
     """List checkpoint versions published as GitHub releases.
 
     Checkpoints are too large for git, so published versions ship as release
-    assets with their evaluation metrics alongside. Use this to discover which
+    assets. Use this to discover which
     versions exist, then ugaritic_download_model to fetch one.
 
     Authentication, when the repository is private: the server reuses the
@@ -339,8 +339,6 @@ async def ugaritic_download_model(params: DownloadModelInput) -> str:
             "model": str,
             "tag": str,                      # the release it came from
             "model_path": str,               # cached location
-            "metrics_path": str | null,
-            "metrics": object | null,        # parsed metrics sidecar
             "size_bytes": int,
             "reused_cache": bool,            # true when nothing was fetched
             "checksum_verified": bool | null # null when no SHA256SUMS asset

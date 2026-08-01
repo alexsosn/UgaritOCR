@@ -25,8 +25,19 @@ Python 3.11 and [uv](https://docs.astral.sh/uv/), plus Poppler for `pdfinfo`,
 uv sync
 ```
 
-Put a recognition checkpoint in `models/`, or let the MCP server fetch one from a
-GitHub release.
+Then fetch a recognition checkpoint. They are release assets rather than
+repository files, being tens of megabytes and versioned independently of the
+code:
+
+```bash
+uv run python scripts/download_model.py --list
+uv run python scripts/download_model.py --into models/
+```
+
+The release attaches a `SHA256SUMS`, and a download whose digest does not match
+is discarded rather than handed to the recogniser. MCP clients use
+`ugaritic_download_model` for the same thing. Private repositories work: the
+downloader reuses the `gh` CLI's token, or `UGARITIC_OCR_GITHUB_TOKEN` if set.
 
 ## Use
 

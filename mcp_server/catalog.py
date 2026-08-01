@@ -34,9 +34,6 @@ class ModelEntry:
     #: Release tag the checkpoint came from, when downloaded.
     tag: str | None = None
 
-    @property
-    def evaluated(self) -> bool:
-        return False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -45,7 +42,6 @@ class ModelEntry:
             "size_bytes": self.size_bytes,
             "checkpoint_number": self.checkpoint_number,
             "is_base_model": self.is_base_model,
-            "evaluated": self.evaluated,
             "source": self.source,
             "tag": self.tag,
         }
@@ -111,7 +107,7 @@ def default_model() -> ModelEntry:
     The newest fine-tuned checkpoint wins, overridable with
     ``UGARITIC_OCR_DEFAULT_MODEL``. Evaluation status deliberately does not
     influence the choice: a freshly trained checkpoint usually has no local
-    report yet, and preferring evaluated ones silently pins the server to an
+    report yet, and preferring older ones would silently pin the server to an
     older model.
     """
     entries = list_models()
