@@ -4,7 +4,7 @@ OCR for **printed Ugaritological transliteration** — Latin script with the
 diacritics the field uses (`ḥ ṣ ṭ ḫ ẓ ġ ṯ ś ʿ ʾ`) — and tooling to give a scanned
 PDF a text layer that is actually searchable.
 
-It reads type, not tablets. Photographs of cuneiform produce nonsense.
+It reads type, not tablets. Photographs of cuneiform are not covered by this OCR.
 
 ## What it does
 
@@ -15,11 +15,6 @@ enough room below each line that under-dots are not shaved off.
 onto the original pages as an invisible layer, and whatever text layer the file
 already had is removed first.
 
-That second point is the design decision worth knowing. The pages are never
-re-rendered. Re-rastering a scan to carry a text layer multiplies its size — a
-page stored as one bit per pixel under JBIG2 costs around 22 KB, the same page
-re-rendered to RGB and deflated costs 15 times that, for identical pixels. Here
-the images are left exactly as they are and only the text changes hands.
 
 ## Install
 
