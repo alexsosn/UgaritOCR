@@ -1,0 +1,114 @@
+# UgaritOCR
+
+OCR for **printed Ugaritological transliteration** — Latin script with the
+diacritics the field uses (`ḥ ṣ ṭ ḫ ẓ ġ ṯ ś ʿ ʾ`) — and tooling to give a scanned
+PDF a text layer that is actually searchable.
+
+It reads type, not tablets. Photographs of cuneiform produce nonsense.
+
+## What it does
+
+**Recognise a page range** into plain text, with two-column reading order and
+enough room below each line that under-dots are not shaved off.
+
+**Rebuild a scanned book** so it can be searched: the recognised text goes back
+onto the original pages as an invisible layer, and whatever text layer the file
+already had is removed first.
+
+That second point is the design decision worth knowing. The pages are never
+re-rendered. Re-rastering a scan to carry a text layer multiplies its size — a
+page stored as one bit per pixel under JBIG2 costs around 22 KB, the same page
+re-rendered to RGB and deflated costs 15 times that, for identical pixels. Here
+the images are left exactly as they are and only the text changes hands.
+
+## Install
+
+Python 3.11 and [uv](https://docs.astral.sh/uv/), plus Poppler for `pdfinfo`,
+`pdftoppm` and `pdfunite`.
+
+```bash
+uv sync
+```
+
+Put a recognition checkpoint in `models/`, or let the MCP server fetch one from a
+GitHub release.
+
+## Use
+
+Text out of a page range:
+
+```bash
+uv run python scripts/ocr_pdf_range.py BOOK.pdf models/MODEL.mlmodel out/ \
+    --first-page 40 --last-page 48
+```
+
+A searchable PDF:
+
+```bash
+uv run python scripts/ocr_pdf_textlayer.py BOOK.pdf models/MODEL.mlmodel out/
+```
+
+Three files come out: `<stem>.ocr.pdf` (the original with its text layer
+replaced), `<stem>.ocr.txt`, and `<stem>.ocr-layout.json`.
+
+**Keep that last one.** It records where every word was read, which the PDF does
+not preserve. With it, `scripts/rebuild_pdf_textlayer.py` can lay the text down
+again — onto a different scan, with a different font — in seconds. Without it the
+only way back is to recognise the book again, which takes hours.
+
+A whole book, across worker processes:
+
+```bash
+uv run python scripts/ocr_book_parallel.py BOOK.pdf models/MODEL.mlmodel out/ --workers 4
+```
+
+Each worker's chunk is self-contained, so rerunning the command skips what
+finished and redoes only what failed. Use roughly half the physical core count:
+recognition already threads inside a process, so more workers than cores is
+slower, not faster.
+
+## Check the result by extracting it
+
+The text layer is invisible, so the page looking right proves nothing:
+
+```bash
+pdftotext out/BOOK.ocr.pdf - | head
+```
+
+The failure this catches most often is encoding. A font missing `ḥ`, `ṯ` or `ʿ`
+maps them to notdef and the page still looks perfect while a search finds
+nothing. A wide-coverage font is picked automatically and `--font` overrides it;
+anything it cannot encode is reported as `uncovered_characters` rather than
+dropped in silence. Expect the half brackets `⸢ ⸣` to be among them — most fonts
+lack those.
+
+## MCP server
+
+The same pipeline over the Model Context Protocol, for Claude Code, Codex and
+other MCP clients:
+
+```bash
+uv run python -m mcp_server
+```
+
+Recognition takes about a minute a page, so the PDF tools return a job id:
+`ugaritic_ocr_pdf` and `ugaritic_ocr_pdf_textlayer` queue work,
+`ugaritic_job_status` reports progress, `ugaritic_job_result` returns the text.
+`ugaritic_ocr_image` handles a single page image directly.
+`ugaritic_list_models` shows what is installed; `ugaritic_download_model` fetches
+a checkpoint from a GitHub release, verifying it against the release's
+`SHA256SUMS` when one is attached.
+
+Input paths are resolved against an allow-list. Set `UGARITIC_OCR_ALLOWED_ROOTS`
+to the directories the server may read.
+
+## Skill
+
+`.claude/skills/ugaritic-pdf-ocr/` documents the pipeline for agent use: which
+command fits which task, what to check before a long run, and how to verify the
+result.
+
+## Licence
+
+MIT. Recognition checkpoints are distributed separately as release assets and
+carry their own terms.
