@@ -243,8 +243,26 @@ def apply_layout(original_pdf: Path, pages, output: Path, font_name: str,
         placed += len(lines)
         if page_number % 100 == 0:
             print(f"  page {page_number}: {placed} lines placed", flush=True)
-    pdf.save(output)
-    return {"lines": placed, "text_operators_removed": stripped,
+    # Keep only the pages this call covered. Overlaying onto the original means
+    # the document open here is the whole book: saving it whole would make every
+    # worker in a parallel run emit all 502 pages, and merging four such chunks
+    # gives four copies of the book rather than one.
+    #
+    # Copying the wanted pages into a fresh document is what actually drops the
+    # rest. Deleting pages only unlinks them -- their images stay in the file,
+    # and a three-page chunk still weighed the full 22 MB.
+    if first_page > 1 or last < len(pdf.pages):
+        chunk = pikepdf.Pdf.new()
+        for number in range(first_page - 1, last):
+            chunk.pages.append(pdf.pages[number])
+        chunk.save(output)
+        pages_written = len(chunk.pages)
+        chunk.close()
+    else:
+        pdf.save(output)
+        pages_written = len(pdf.pages)
+    return {"lines": placed, "pages": pages_written,
+            "text_operators_removed": stripped,
             "megabytes": round(output.stat().st_size / 1024**2, 1)}
 
 
