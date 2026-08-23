@@ -78,7 +78,42 @@ def load_pipeline():
     return module
 
 
+#: Directories a system keeps fonts in. Searched when none of the named
+#: candidates is present, which is the normal state of a container: the paths
+#: above name the files a desktop install puts there, and a stripped image has
+#: neither those files nor nothing at all -- it has different ones.
+FONT_DIRECTORIES = (
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "/Library/Fonts",
+    "/System/Library/Fonts",
+    str(Path.home() / ".fonts"),
+    str(Path.home() / "Library/Fonts"),
+)
+
+#: What the text layer has to be able to encode: the transliteration letters
+#: and editorial brackets that a Ugaritological page is made of. A font missing
+#: these produces a searchable PDF whose search fails on the words that matter.
+FONT_PROBE = "ḥṣṭṯẓšśḏḍġāēīōūʾʿảỉủ⸢⸣⟨⟩"
+
+
+def font_covers_probe(path: Path) -> bool:
+    """Whether a font can encode the characters this text layer needs."""
+    try:
+        return not uncovered_characters(path, FONT_PROBE)
+    except Exception:
+        return False
+
+
 def choose_font(explicit: Path | None) -> Path:
+    """A font wide enough for the transliteration, wherever this is running.
+
+    A fixed list of paths is not enough. It was written from desktop installs
+    and a container has its own idea of where fonts live and which are present:
+    on a Kaggle image not one of the named candidates existed, and recognition
+    of a 500-page book died on the first chunk after the model had already been
+    downloaded and verified.
+    """
     if explicit is not None:
         if not explicit.is_file():
             raise FileNotFoundError(explicit)
@@ -87,9 +122,21 @@ def choose_font(explicit: Path | None) -> Path:
         path = Path(candidate)
         if path.is_file():
             return path
+    # Nothing where it was expected: look at what is actually installed, and
+    # take the first font that can encode the characters this text needs.
+    for directory in FONT_DIRECTORIES:
+        root = Path(directory)
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.ttf")):
+            if font_covers_probe(path):
+                return path
     raise RuntimeError(
-        "No wide-coverage font found. Pass --font with a TrueType font that "
-        f"covers Latin Extended Additional; looked for: {', '.join(FONT_CANDIDATES)}"
+        "No font found that covers Ugaritological transliteration. Pass --font "
+        "with a TrueType font covering Latin Extended Additional, or install "
+        "one (on Debian and Ubuntu, `apt-get install fonts-dejavu-core`). "
+        f"Looked at: {', '.join(FONT_CANDIDATES)} and every .ttf under "
+        f"{', '.join(FONT_DIRECTORIES)}"
     )
 
 
