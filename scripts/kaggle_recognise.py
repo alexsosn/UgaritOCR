@@ -112,11 +112,21 @@ def upload(books: list[Path], owner: str) -> str:
     return handle
 
 
-def launch(owner: str) -> str:
+def launch(owner: str, probe_only: bool = False) -> str:
     handle = f"{owner}/{KERNEL_SLUG}"
     with tempfile.TemporaryDirectory() as temporary:
         staging = Path(temporary)
-        shutil.copy2(NOTEBOOK, staging / NOTEBOOK.name)
+        pushed = staging / NOTEBOOK.name
+        shutil.copy2(NOTEBOOK, pushed)
+        if probe_only:
+            # Kaggle publishes a kernel's log only once its version ends, so a
+            # question about the first minute of a twelve-hour run cannot be
+            # answered until the run is over. This ends it after the check.
+            pushed.write_text(
+                pushed.read_text(encoding="utf-8").replace(
+                    "PROBE_ONLY = False", "PROBE_ONLY = True"),
+                encoding="utf-8")
+            print("Probe only: the run stops after the device check.")
         (staging / "kernel-metadata.json").write_text(json.dumps({
             "id": handle,
             "title": "UgaritOCR recognise books",
@@ -166,7 +176,10 @@ def main() -> int:
     sub = parser.add_subparsers(dest="step", required=True)
     up = sub.add_parser("upload", help="Put the PDFs in a private dataset.")
     up.add_argument("books", nargs="+", type=Path)
-    sub.add_parser("launch", help="Push the notebook and start it.")
+    go = sub.add_parser("launch", help="Push the notebook and start it.")
+    go.add_argument("--probe-only", action="store_true",
+                    help="Stop after checking which device works, so the log "
+                         "is published in minutes rather than hours.")
     sub.add_parser("status", help="Report the run's state.")
     down = sub.add_parser("collect", help="Download the finished output.")
     down.add_argument("--into", type=Path, default=Path("kaggle-output"))
@@ -178,7 +191,7 @@ def main() -> int:
     if arguments.step == "upload":
         upload(arguments.books, owner)
     elif arguments.step == "launch":
-        launch(owner)
+        launch(owner, probe_only=arguments.probe_only)
     elif arguments.step == "status":
         print(status(owner))
     elif arguments.step == "collect":
