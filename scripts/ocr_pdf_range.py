@@ -213,6 +213,78 @@ def draw_padding_overlay(
     overlay.save(output_path)
 
 
+#: How many of a page's lines must stand taller than they run wide before the
+#: other orientations are tried at all. This only opens the question -- the
+#: answer comes from measuring each orientation -- so it is set low enough to
+#: catch a page whose sideways text the segmenter has half missed. An ordinary
+#: page of prose scores zero here and costs nothing.
+SIDEWAYS_SHARE = 0.25
+
+
+def vertical_share(segmentation) -> float:
+    """Fraction of detected lines that stand taller than they run wide."""
+    if not segmentation.lines:
+        return 0.0
+    return 1.0 - horizontal_lines(segmentation) / len(segmentation.lines)
+
+
+def horizontal_lines(segmentation) -> int:
+    """How many detected lines run wider than they stand tall."""
+    count = 0
+    for line in segmentation.lines:
+        xs = [point[0] for point in line.boundary]
+        ys = [point[1] for point in line.boundary]
+        if (max(xs) - min(xs)) > (max(ys) - min(ys)):
+            count += 1
+    return count
+
+
+def upright_page(image, segmenter, device: str):
+    """The page the right way up, its segmentation, and the turn applied.
+
+    Comparative tables are often printed at ninety degrees on an otherwise
+    portrait sheet. Nothing in the file admits it -- the page is portrait and
+    /Rotate is 0 -- so only the segmentation gives it away, and read as printed
+    the recogniser takes the table's columns for lines and returns noise. On a
+    measured page this was the difference between one stray character and six
+    recovered lines.
+
+    The orientation is chosen by counting the lines that run wider than they
+    stand tall, which is what an ordinary text line does, and keeping whichever
+    orientation yields most. Counting the vertical ones instead is not enough:
+    on a sideways page the segmenter does not merely turn the lines, it breaks
+    them, so a ratio taken over the wreckage is unstable where a count of good
+    lines is not.
+
+    What this cannot settle is which way up a turned page belongs, since both
+    turns leave the lines equally horizontal and one of them leaves the text
+    upside down. Two candidate signals were measured and neither separates
+    them: the recogniser's mean confidence preferred the upside-down reading
+    (0.907 against 0.897), and the baseline's seat within the line box barely
+    moved, because the segmenter places baselines assuming upright text and so
+    puts them low whichever way the page is turned. Ties therefore go to a
+    clockwise turn -- the convention for a sideways table in a Western book,
+    where the text runs bottom to top -- and on real pages the line count
+    usually settles it before the tie is reached.
+    """
+    segmentation = blla.segment(image, model=segmenter, device=device)
+    if vertical_share(segmentation) < SIDEWAYS_SHARE:
+        return image, segmentation, 0
+
+    # Order matters: a tie keeps the earliest, so the page stays as printed
+    # unless turning it genuinely helps, and a turn defaults to clockwise.
+    candidates = [(0, image, segmentation)]
+    for turn in (-90, 90):
+        turned = image.rotate(turn, expand=True)
+        candidates.append(
+            (turn, turned, blla.segment(turned, model=segmenter, device=device))
+        )
+    turn, chosen, chosen_segmentation = max(
+        candidates, key=lambda candidate: horizontal_lines(candidate[2])
+    )
+    return chosen, chosen_segmentation, turn
+
+
 def recognize_page(
     image_path: Path,
     segmenter: TorchVGSLModel,
@@ -223,7 +295,7 @@ def recognize_page(
 ) -> tuple[list[str], int]:
     with Image.open(image_path) as source:
         image = binarization.nlbin(source.convert("L"))
-    segmentation = blla.segment(image, model=segmenter, device=device)
+    image, segmentation, _turn = upright_page(image, segmenter, device)
     padded = extend_line_bottom(segmentation, bottom_padding, image.size)
     if qa_overlay_path is not None:
         draw_padding_overlay(image, segmentation, padded, qa_overlay_path)

@@ -76,7 +76,8 @@ def lines_from_layout(layout_path: Path):
                 "words": [{"text": w["text"], "x0": w["x0"] * scale,
                            "x1": w["x1"] * scale} for w in (line.get("words") or [])],
             })
-        yield lines, (page["width"] * scale, page["height"] * scale)
+        yield lines, (page["width"] * scale, page["height"] * scale), \
+            int(page.get("rotation", 0))
 
 
 def recognised_lines(ocr_pdf: Path):
@@ -145,15 +146,37 @@ def line_pitch(lines) -> dict[int, float]:
     return pitch
 
 
-def overlay_for(lines, source_size, target_size, font_name: str) -> bytes:
-    """A one-page PDF holding only the invisible text, in the target's units."""
+def overlay_for(lines, source_size, target_size, font_name: str,
+                rotation: int = 0) -> bytes:
+    """A one-page PDF holding only the invisible text, in the target's units.
+
+    When the page was turned for recognition the coordinates describe the turned
+    page, so the text is drawn in that frame and the frame is turned back. Doing
+    it this way means the placement code below needs no notion of rotation at
+    all: it lays out a landscape page as it always would, and the transform puts
+    that page back onto the portrait sheet with the text running the way the
+    print does. Selecting a word then follows the printed line rather than
+    cutting across the column.
+    """
+    page_width, page_height = target_size
     source_width, source_height = source_size
-    width, height = target_size
+    if rotation:
+        # The turned page is as wide as the sheet is tall, and the other way
+        # about; everything after this works in those units.
+        width, height = page_height, page_width
+    else:
+        width, height = page_width, page_height
     x_scale = width / source_width
     y_scale = height / source_height
 
     buffer = io.BytesIO()
-    pdf = canvas.Canvas(buffer, pagesize=(width, height))
+    pdf = canvas.Canvas(buffer, pagesize=(page_width, page_height))
+    if rotation:
+        # A clockwise turn of the page is an anticlockwise turn of the frame.
+        pdf.saveState()
+        pdf.translate(page_width if rotation == -90 else 0,
+                      0 if rotation == -90 else page_height)
+        pdf.rotate(90 if rotation == -90 else -90)
     pitch = line_pitch(lines)
     for index, line in enumerate(lines):
         x0, y0, x1, y1 = line["bbox"]
@@ -211,6 +234,10 @@ def overlay_for(lines, source_size, target_size, font_name: str) -> bytes:
             text_object.textOut(word)
             pdf.drawText(text_object)
             cursor += width * stretch + space
+    # Before showPage, which resets the state stack: restoring after it pops
+    # from an empty stack.
+    if rotation:
+        pdf.restoreState()
     pdf.showPage()
     pdf.save()
     return buffer.getvalue()
@@ -228,7 +255,7 @@ def apply_layout(original_pdf: Path, pages, output: Path, font_name: str,
     pdf = pikepdf.open(original_pdf)
     last = last_page or len(pdf.pages)
     stripped = placed = 0
-    for index, (lines, source_size) in enumerate(pages):
+    for index, (lines, source_size, rotation) in enumerate(pages):
         page_number = first_page + index
         if page_number > last:
             break
@@ -238,7 +265,7 @@ def apply_layout(original_pdf: Path, pages, output: Path, font_name: str,
         # MediaBox coordinates; targeting the CropBox would scale and shift them.
         box = [float(v) for v in page.mediabox]
         target = (box[2] - box[0], box[3] - box[1])
-        overlay = pikepdf.open(io.BytesIO(overlay_for(lines, source_size, target, font_name)))
+        overlay = pikepdf.open(io.BytesIO(overlay_for(lines, source_size, target, font_name, rotation)))
         page.add_overlay(overlay.pages[0], rect=pikepdf.Rectangle(*box))
         placed += len(lines)
         if page_number % 100 == 0:

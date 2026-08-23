@@ -147,7 +147,7 @@ def recognise_page(pipeline, image_path: Path, segmenter, recogniser, device, bo
     with Image.open(image_path) as source:
         page = source.convert("L")
         binarised = pipeline.binarization.nlbin(page)
-    segmentation = pipeline.blla.segment(binarised, model=segmenter, device=device)
+    binarised, segmentation, turn = pipeline.upright_page(binarised, segmenter, device)
     padded = pipeline.extend_line_bottom(segmentation, bottom_padding, binarised.size)
     predictions = list(pipeline.rpred.rpred(recogniser, binarised, padded, bidi_reordering=True))
 
@@ -170,7 +170,10 @@ def recognise_page(pipeline, image_path: Path, segmenter, recogniser, device, bo
             }
         )
     reading_order = pipeline.reconstruct_page_lines(predictions, binarised.size)
-    return placed, reading_order, binarised.size
+    # The size reported is the turned page's, because that is the frame the
+    # coordinates above are in. The turn travels with them so the overlay can
+    # put the text back where the printed line actually runs.
+    return placed, reading_order, binarised.size, turn
 
 
 #: Glyph height as a fraction of the line pitch. A font's box is taller than its
@@ -309,14 +312,16 @@ def run(
         if should_cancel is not None and should_cancel():
             raise RuntimeError("Cancelled")
         image_path = pipeline.find_rendered_page(render_dir, page_number)
-        placed, reading_order, _ = recognise_page(
+        placed, reading_order, page_size, turn = recognise_page(
             pipeline, image_path, segmenter, recogniser, device, bottom_padding
         )
         pages_text.append("\n".join(reading_order))
-        with Image.open(image_path) as sheet:
-            page_size = sheet.size
+        # page_size is the frame the coordinates are in, which is the turned
+        # page when there was a turn -- reading it off the file on disk instead
+        # would describe a page these coordinates do not belong to.
         layout.append({"page": page_number, "width": page_size[0],
-                       "height": page_size[1], "lines": placed})
+                       "height": page_size[1], "rotation": turn,
+                       "lines": placed})
         total_lines += len(placed)
         print(f"[page {page_number}] {len(placed)} lines", flush=True)
         if on_page is not None:

@@ -15,6 +15,14 @@ enough room below each line that under-dots are not shaved off.
 onto the original pages as an invisible layer, and whatever text layer the file
 already had is removed first.
 
+**Turn sideways pages the right way up.** Comparative tables are often set at
+ninety degrees on an otherwise portrait sheet, and nothing in the file says so.
+Read as printed, the segmenter takes the table's columns for lines and the
+result is noise -- on a measured page, one stray character where six lines were
+printed. Each page is checked and turned when turning it recovers more lines,
+and the invisible text is then laid along the printed direction, so selecting a
+word follows the line instead of cutting down the column.
+
 
 ## Install
 
