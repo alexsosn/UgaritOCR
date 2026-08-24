@@ -260,6 +260,14 @@ def apply_layout(original_pdf: Path, pages, output: Path, font_name: str,
         if page_number > last:
             break
         page = pdf.pages[page_number - 1]
+        # Poppler applies /Rotate before it writes the image Kraken sees. Keep
+        # the PDF in that same displayed coordinate system: flattening moves
+        # the rotation into the existing content and swaps the page boxes where
+        # necessary, without touching the raster XObject. Drawing landscape
+        # OCR coordinates into a portrait MediaBox produces tall, scattered
+        # selection boxes on /Rotate 90 table pages.
+        if int(page.obj.get("/Rotate", 0)) % 360:
+            page.flatten_rotation()
         stripped += strip_text(pdf, page)
         # pdftoppm rasterises the MediaBox, so the recognised coordinates are
         # MediaBox coordinates; targeting the CropBox would scale and shift them.

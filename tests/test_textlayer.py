@@ -148,6 +148,38 @@ class ChunkPageTests(unittest.TestCase):
             result = layer.apply_layout(book, pages, out, font)
             self.assertEqual(result["pages"], 4)
 
+    def test_pdf_rotation_is_flattened_into_the_recognition_frame(self) -> None:
+        """Poppler's landscape coordinates must land on a landscape page.
+
+        A /Rotate 90 page still has a portrait MediaBox. Scaling the landscape
+        OCR frame into that raw box turns word selections into displaced
+        vertical strips. Flattening /Rotate first makes the page geometry match
+        the image Poppler supplied to recognition.
+        """
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            book = Path(temp) / "book.pdf"
+            out = Path(temp) / "out.pdf"
+            with pikepdf.Pdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(100, 200))
+                page.obj.Rotate = 90
+                pdf.save(book)
+            font = register_font()
+            lines = [{
+                "text": "alpha", "bbox": (20.0, 50.0, 80.0, 70.0),
+                "baseline": 55.0, "size": 10.0, "words": [],
+            }]
+            layer.apply_layout(book, [(lines, (200, 100), 0)], out, font)
+
+            with pikepdf.open(out) as written:
+                page = written.pages[0]
+                box = [float(value) for value in page.mediabox]
+                self.assertEqual(int(page.obj.get("/Rotate", 0)), 0)
+                self.assertAlmostEqual(box[2] - box[0], 200.0)
+                self.assertAlmostEqual(box[3] - box[1], 100.0)
+            from pdfminer.high_level import extract_text
+            self.assertIn("alpha", extract_text(out))
+
 
 if __name__ == "__main__":
     unittest.main()
