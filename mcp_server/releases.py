@@ -15,8 +15,10 @@ versions does not re-fetch.
 from __future__ import annotations
 
 import asyncio
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -168,6 +170,34 @@ def _headers() -> dict[str, str]:
     return headers
 
 
+#: Status codes worth trying again. A gateway timing out or a service briefly
+#: unavailable says nothing about the request, only about the moment: two
+#: separate Kaggle runs died on a 504 from the releases API while the same
+#: request answered 200 from a workstation seconds later.
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+RETRY_ATTEMPTS = 4
+
+
+async def _with_retries(attempt, what: str):
+    """Call an async operation again while the failure looks transient."""
+    delay = 2.0
+    for remaining in range(RETRY_ATTEMPTS - 1, -1, -1):
+        try:
+            return await attempt()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in RETRY_STATUSES or not remaining:
+                raise
+            reason = f"HTTP {exc.response.status_code}"
+        except httpx.RequestError as exc:
+            if not remaining:
+                raise
+            reason = type(exc).__name__
+        logging.getLogger(__name__).warning(
+            "%s failed (%s); %d attempt(s) left", what, reason, remaining)
+        await asyncio.sleep(delay)
+        delay *= 2
+
+
 def _explain_http_error(exc: httpx.HTTPStatusError, repo: str) -> ReleaseError:
     status = exc.response.status_code
     if status == 404:
@@ -224,10 +254,13 @@ async def list_releases(*, limit: int = 30, repo: str | None = None) -> list[Rel
         async with httpx.AsyncClient(
             timeout=_DOWNLOAD_TIMEOUT, follow_redirects=True
         ) as client:
-            response = await client.get(
-                url, headers=_headers(), params={"per_page": limit}
-            )
-            response.raise_for_status()
+            async def fetch_list():
+                answer = await client.get(url, headers=_headers(),
+                                          params={"per_page": limit})
+                answer.raise_for_status()
+                return answer
+
+            response = await _with_retries(fetch_list, "listing releases")
             payload = response.json()
     except httpx.HTTPStatusError as exc:
         raise _explain_http_error(exc, slug) from exc
@@ -247,8 +280,12 @@ async def get_release(tag: str, *, repo: str | None = None) -> Release:
         async with httpx.AsyncClient(
             timeout=_DOWNLOAD_TIMEOUT, follow_redirects=True
         ) as client:
-            response = await client.get(url, headers=_headers())
-            response.raise_for_status()
+            async def fetch_one():
+                answer = await client.get(url, headers=_headers())
+                answer.raise_for_status()
+                return answer
+
+            response = await _with_retries(fetch_one, "fetching the release")
             return _parse_release(response.json())
     except httpx.HTTPStatusError as exc:
         raise _explain_http_error(exc, slug) from exc
