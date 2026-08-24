@@ -81,6 +81,50 @@ finished and redoes only what failed. Use roughly half the physical core count:
 recognition already threads inside a process, so more workers than cores is
 slower, not faster.
 
+### Kaggle GPU recognition
+
+Long jobs can run on a private Kaggle GPU without publishing the source PDFs.
+The helper uploads them to a private dataset, launches the bundled notebook,
+and collects the completed text, layout JSON, and searchable PDF:
+
+```bash
+uv run python scripts/kaggle_recognise.py upload BOOK.pdf
+uv run python scripts/kaggle_recognise.py launch
+uv run python scripts/kaggle_recognise.py collect --wait --into out/
+```
+
+Test the remote environment before committing to a whole-book run. A probe
+recognises two pages and exits; a bounded benchmark performs one end-to-end
+chunk and writes `benchmark-report.json`:
+
+```bash
+uv run python scripts/kaggle_recognise.py launch --probe-only
+uv run python scripts/kaggle_recognise.py launch --benchmark-pages 50
+```
+
+The August 2026 benchmark used the release-v2 checkpoint at 300 DPI. CUDA was
+verified with a real tensor operation, and the two-page recognition probe
+completed on `cuda:0` before the timed batch began.
+
+| Run | Device and concurrency | Pages | Elapsed | Seconds/page | Pages/hour |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bounded lexicon batch | Tesla P100, one process | 50 | 28m 00.7s | 33.6 | 107.1 |
+| Full lexicon | CPU, four workers | 502 | 5h 47m 16s | 41.5 | 86.7 |
+| Full grammar | CPU, four workers | 1,098 | 8h 57m 24s | 29.4 | 122.6 |
+
+Against the full-lexicon CPU average, the bounded P100 run produced about
+1.24 times the throughput and reduced wall time per page by 19%. At that rate,
+502 pages would take about 4h 41m, roughly 1h 06m less than the measured CPU
+run.
+
+This is a recognition-throughput comparison, not an accuracy evaluation or a
+strict hardware benchmark. The GPU result covers the first 50 pages, while the
+CPU figures cover complete books; rendering, segmentation, recognition, and
+output generation are timed, but setup and the device probe are not. The faster
+CPU result on the grammar shows how strongly page density and layout affect the
+rate. Use `--benchmark-pages` on a representative sample of a new book before
+estimating its full runtime.
+
 ## Check the result by extracting it
 
 The text layer is invisible, so the page looking right proves nothing:
