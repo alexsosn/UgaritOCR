@@ -8,6 +8,7 @@ import io
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pikepdf
 from reportlab.lib.pagesizes import A4
@@ -19,7 +20,30 @@ import rebuild_pdf_textlayer as layer
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
-from ocr_pdf_textlayer import choose_font
+from ocr_pdf_textlayer import choose_font, run
+
+
+class DeviceInitialisationTests(unittest.TestCase):
+    def test_device_is_initialised_before_the_pipeline_import(self) -> None:
+        """The Kaggle P100 crashes if the native OCR stack wins this race."""
+        import tempfile
+
+        order = []
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pdf = root / "book.pdf"
+            model = root / "model.mlmodel"
+            pdf.touch()
+            model.touch()
+            with (
+                patch("ocr_pdf_textlayer.initialise_device",
+                      side_effect=lambda device: order.append(("device", device))),
+                patch("ocr_pdf_textlayer.load_pipeline",
+                      side_effect=RuntimeError("stop after ordering check")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "ordering check"):
+                    run(pdf, model, root / "out", device="cuda:0")
+        self.assertEqual(order, [("device", "cuda:0")])
 
 
 def register_font() -> str:

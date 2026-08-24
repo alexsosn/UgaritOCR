@@ -29,17 +29,30 @@ import unicodedata
 from pathlib import Path
 from statistics import mean
 
-from PIL import Image
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.pdfgen import canvas
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 _PIPELINE = PROJECT_ROOT / "scripts" / "ocr_pdf_range.py"
 
 #: Points per inch in PDF user space.
 PDF_UNITS_PER_INCH = 72
+
+
+def initialise_device(device: str) -> None:
+    """Touch CUDA before importing the OCR and PDF native-library stacks.
+
+    On Kaggle's P100, the first CUDA initialisation segfaults after the full
+    segmentation/PDF import graph has been loaded, although each OCR stage and
+    CUDA itself work in a clean process.  Initialising the requested CUDA
+    device here keeps the driver setup ahead of those libraries.  CPU and
+    other devices retain their existing lazy behaviour.
+    """
+    if not device.startswith("cuda"):
+        return
+    import torch
+
+    print(f"Initialising CUDA before OCR imports: {device}", flush=True)
+    torch.empty(1, device=device)
+
 
 #: Wide-coverage fonts, in preference order. The layer is invisible, but the
 #: text still has to be *encoded*, and a font without ḥ, ṯ or ʿ silently maps
@@ -191,6 +204,8 @@ def recognise_page(pipeline, image_path: Path, segmenter, recogniser, device, bo
     also needs where each line sits, so the same steps are run here and both
     results are taken from one recognition pass.
     """
+    from PIL import Image
+
     with Image.open(image_path) as source:
         page = source.convert("L")
         binarised = pipeline.binarization.nlbin(page)
@@ -258,6 +273,10 @@ def line_pitch(lines):
 
 def draw_page(pdf: canvas.Canvas, image_path: Path, lines, dpi: int, font_name: str) -> None:
     """One page: the rendered image, then the same text over it, invisible."""
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfbase import pdfmetrics
+
     with Image.open(image_path) as image:
         width_pt = image.width * PDF_UNITS_PER_INCH / dpi
         height_pt = image.height * PDF_UNITS_PER_INCH / dpi
@@ -320,6 +339,14 @@ def run(
         raise FileNotFoundError(pdf)
     if not model.is_file():
         raise FileNotFoundError(model)
+
+    # This has to precede load_pipeline(), font discovery, and rendering. Those
+    # operations import the native segmentation/PDF stack that triggers a
+    # first-initialisation crash on Kaggle's P100.
+    initialise_device(device)
+
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
 
     pipeline = load_pipeline()
     font_path = choose_font(font)
