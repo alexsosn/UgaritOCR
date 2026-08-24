@@ -112,7 +112,7 @@ def upload(books: list[Path], owner: str) -> str:
     return handle
 
 
-def launch(owner: str, probe_only: bool = False) -> str:
+def launch(owner: str, probe_only: bool = False, benchmark_pages: int = 0) -> str:
     handle = f"{owner}/{KERNEL_SLUG}"
     with tempfile.TemporaryDirectory() as temporary:
         staging = Path(temporary)
@@ -127,6 +127,13 @@ def launch(owner: str, probe_only: bool = False) -> str:
                     "PROBE_ONLY = False", "PROBE_ONLY = True"),
                 encoding="utf-8")
             print("Probe only: the run stops after the device check.")
+        if benchmark_pages:
+            pushed.write_text(
+                pushed.read_text(encoding="utf-8").replace(
+                    "BENCHMARK_PAGES = 0",
+                    f"BENCHMARK_PAGES = {benchmark_pages}"),
+                encoding="utf-8")
+            print(f"Benchmark: the run stops after {benchmark_pages} pages.")
         (staging / "kernel-metadata.json").write_text(json.dumps({
             "id": handle,
             "title": "UgaritOCR recognise books",
@@ -180,6 +187,8 @@ def main() -> int:
     go.add_argument("--probe-only", action="store_true",
                     help="Stop after checking which device works, so the log "
                          "is published in minutes rather than hours.")
+    go.add_argument("--benchmark-pages", type=int, default=0, metavar="N",
+                    help="Stop after timing one end-to-end chunk of N pages.")
     sub.add_parser("status", help="Report the run's state.")
     down = sub.add_parser("collect", help="Download the finished output.")
     down.add_argument("--into", type=Path, default=Path("kaggle-output"))
@@ -191,7 +200,12 @@ def main() -> int:
     if arguments.step == "upload":
         upload(arguments.books, owner)
     elif arguments.step == "launch":
-        launch(owner, probe_only=arguments.probe_only)
+        if arguments.probe_only and arguments.benchmark_pages:
+            go.error("--probe-only and --benchmark-pages are mutually exclusive")
+        if arguments.benchmark_pages < 0:
+            go.error("--benchmark-pages must be positive")
+        launch(owner, probe_only=arguments.probe_only,
+               benchmark_pages=arguments.benchmark_pages)
     elif arguments.step == "status":
         print(status(owner))
     elif arguments.step == "collect":
