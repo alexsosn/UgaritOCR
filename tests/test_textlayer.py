@@ -25,7 +25,7 @@ from ocr_pdf_textlayer import choose_font, run
 
 class DeviceInitialisationTests(unittest.TestCase):
     def test_device_is_initialised_before_the_pipeline_import(self) -> None:
-        """The Kaggle P100 crashes if the native OCR stack wins this race."""
+        """The Kaggle P100 crashes if rendering wins this race."""
         import tempfile
 
         order = []

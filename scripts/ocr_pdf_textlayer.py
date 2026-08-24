@@ -40,11 +40,12 @@ PDF_UNITS_PER_INCH = 72
 def initialise_device(device: str) -> None:
     """Touch CUDA before importing the OCR and PDF native-library stacks.
 
-    On Kaggle's P100, the first CUDA initialisation segfaults after the full
-    segmentation/PDF import graph has been loaded, although each OCR stage and
-    CUDA itself work in a clean process.  Initialising the requested CUDA
-    device here keeps the driver setup ahead of those libraries.  CPU and
-    other devices retain their existing lazy behaviour.
+    On Kaggle's P100, the first CUDA initialisation segfaults after
+    ``render_pages`` has loaded the segmentation stack and invoked pdftoppm,
+    although rendering, each OCR stage, and CUDA all work in clean processes.
+    Initialising the requested CUDA device here keeps driver setup ahead of
+    that combination. CPU and other devices retain their existing lazy
+    behaviour.
     """
     if not device.startswith("cuda"):
         return
@@ -341,8 +342,8 @@ def run(
         raise FileNotFoundError(model)
 
     # This has to precede load_pipeline(), font discovery, and rendering. Those
-    # operations import the native segmentation/PDF stack that triggers a
-    # first-initialisation crash on Kaggle's P100.
+    # operations load the segmentation stack and invoke pdftoppm, the measured
+    # combination that triggers a first-initialisation crash on Kaggle's P100.
     initialise_device(device)
 
     from reportlab.pdfbase import pdfmetrics
