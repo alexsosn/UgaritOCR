@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it using this metadata."
+type: software
+title: "UgaritOCR: OCR for printed Ugaritological transliteration"
+abstract: "OCR for printed Ugaritological transliteration in Latin script with diacritics, and tools that give scanned PDFs a searchable text layer."
+authors:
+  - family-names: Sosnovshchenko
+    given-names: Oleksandr
+    orcid: "https://orcid.org/0009-0004-3846-8829"
+repository-code: "https://github.com/alexsosn/UgaritOCR"
+license: MIT
+keywords:
+  - "Ugaritic"
+  - "OCR"
+  - "transliteration"
+  - "digital humanities"
